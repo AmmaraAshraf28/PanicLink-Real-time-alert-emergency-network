@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+evidence/*.png
+*cookies*.txt
+# curl cookie jars made while collecting evidence (they hold a live login token)
+sara.txt
+ali.txt
+hina.txt
+boss.txt
+ali_lan.txt
+# personal notes, not project code
+Claude-prompt*.txt
