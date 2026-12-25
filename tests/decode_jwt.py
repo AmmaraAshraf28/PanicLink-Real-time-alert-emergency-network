@@ -1,5 +1,3 @@
-"""Shows that a JWT is SIGNED, not encrypted: anyone can read the header and claims.
-Usage:  python tests/decode_jwt.py <token value from the cookie>"""
 import sys
 from datetime import datetime, timezone
 

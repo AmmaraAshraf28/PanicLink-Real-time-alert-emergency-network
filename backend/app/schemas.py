@@ -1,7 +1,6 @@
-"""One JSON response format + Pydantic models that validate every request body."""
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, StringConstraints, field_validator, model_validator
 
 
 def ok(data=None):
@@ -9,23 +8,27 @@ def ok(data=None):
 
 
 def _bcrypt_limit(value: str) -> str:
-    # bcrypt only reads the first 72 BYTES; reject longer passwords instead of silently cutting them
     if len(value.encode()) > 72:
         raise ValueError("password too long (max 72 bytes)")
     return value
 
 
-# Text fields are trimmed first, so "   " counts as empty. Passwords are never trimmed.
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
+def _no_null(value: str) -> str:
+    if "\0" in value:
+        raise ValueError("this character is not allowed")
+    return value
+
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100), AfterValidator(_no_null)]
+Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255), AfterValidator(_no_null)]
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255), AfterValidator(_no_null)]
 
 
 class RegisterIn(BaseModel):
     name: Name
     email: EmailStr
     password: str = Field(min_length=8, max_length=72)
-    phone: str = Field(min_length=7, max_length=20, pattern=r"^\+?[0-9 \-]+$")   # emergency phone (Fernet)
+    phone: str = Field(min_length=7, max_length=20, pattern=r"^\+?[0-9 \-]+$")
     _pw = field_validator("password")(_bcrypt_limit)
 
 
@@ -44,15 +47,18 @@ class GroupIn(BaseModel):
     name: Name
 
 
+class RoleIn(BaseModel):
+    role: Literal["admin", "member"]
+
+
 class AddMemberIn(BaseModel):
     email: EmailStr
 
 
 class SosIn(BaseModel):
-    """One tap: only group_id is required. The location note and GPS position are optional."""
     group_id: int
     message: Message = "I need help"
-    note: Note | None = None                                 # e.g. "Gulberg, near the market"
+    note: Note | None = None
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
 

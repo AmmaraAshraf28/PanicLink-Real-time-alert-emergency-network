@@ -1,0 +1,15 @@
+[Unit]
+Description=PanicLink backend
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=paniclink
+WorkingDirectory=/opt/paniclink/backend
+ExecStartPre=/opt/paniclink/.venv/bin/python make_tables.py
+ExecStart=/opt/paniclink/.venv/bin/gunicorn app.main:app --workers 2 --worker-class uvicorn_worker.UvicornWorker --bind API_IP:8000 --bind 127.0.0.1:8000
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

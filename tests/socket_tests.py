@@ -1,11 +1,3 @@
-"""Runs the four LOCAL / REMOTE socket tests automatically on ONE laptop, on a spare port (9100),
-so it works even while the real hub is running on 9000. Standard library only.
-    python tests/socket_tests.py
-
-Tests 1, 2 and 3 are the real thing. Test 4 needs a second laptop, so here it is SIMULATED: on
-Linux every 127.x.x.x address is this PC, so the client connects from 127.0.0.2, an IP that is
-neither 127.0.0.1 nor the address it connected to, which the server must classify as REMOTE.
-For the report, still run test 4 for real from your partner's laptop (EVIDENCE_GUIDE.md, E1)."""
 import os
 import socket
 import subprocess
@@ -25,7 +17,7 @@ def check(name, cond, extra=""):
 def lan_ip():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(("10.255.255.255", 1))            # no packet is sent; it only picks the outgoing interface
+        s.connect(("10.255.255.255", 1))
         return s.getsockname()[0]
     except OSError:
         return None
@@ -39,7 +31,7 @@ def start_server(bind):
                          env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for _ in range(50):
         try:
-            socket.create_connection(("127.0.0.1", PORT), timeout=0.2).close()   # wait until it listens
+            socket.create_connection(("127.0.0.1", PORT), timeout=0.2).close()
             break
         except OSError:
             time.sleep(0.1)
@@ -53,7 +45,6 @@ def stop(p):
 
 
 def talk(target, source=None):
-    """Connect like client.py does, send one line, return (client IP, reply)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(3)
     if source:

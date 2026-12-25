@@ -1,4 +1,3 @@
-"""How the backend talks to the socket hub (TCP, port 9000): push a line, or ask who is online."""
 import json
 import socket
 
@@ -12,7 +11,6 @@ def _ask(command: str) -> dict:
 
 
 def hub_push(line: str, recipient_ids: list[int]) -> list[int]:
-    """Returns the user ids the hub reached. If the hub is down, returns [] and everyone stays pending."""
     if not recipient_ids:
         return []
     try:
@@ -23,7 +21,6 @@ def hub_push(line: str, recipient_ids: list[int]) -> list[int]:
 
 
 def hub_online() -> set[int]:
-    """User ids that have an authenticated connection to the hub right now (empty if the hub is down)."""
     try:
         return set(_ask(f"ONLINE {INTERNAL_TOKEN}")["online"])
     except Exception:

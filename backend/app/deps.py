@@ -1,5 +1,3 @@
-"""Checks that run before route code: who is logged in, which group role, is it the server (the only admin) or the hub.
-401 = we don't know who you are. 403 = we know you, but you are not allowed."""
 import secrets
 
 import jwt
@@ -17,22 +15,21 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     if not token:
         raise HTTPException(401, "Not logged in")
     try:
-        user_id = int(read_token(token)["sub"])
+        claims = read_token(token)
+        user_id, made_at = int(claims["sub"]), int(claims["iat"])
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(401, "Invalid or expired token")
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(401, "Unknown user")
+    if user.password_changed_at and made_at < int(user.password_changed_at.timestamp()):
+        raise HTTPException(401, "Your password was changed. Log in again.")
     return user
 
 
 def server_check(request: Request) -> tuple[int, str] | None:
-    """The SERVER is the only admin; no person ever is. It proves who it is with the service token
-    (INTERNAL_TOKEN from .env) in the X-Internal-Token header, sent from 127.0.0.1.
-    Returns None for the server, otherwise (status, message):
-    401 = logged out (no or bad cookie), 403 = a logged-in person, a wrong token, or the token from another PC."""
     sent = request.headers.get("x-internal-token")
-    if sent is not None:                                        # someone claims to be the server
+    if sent is not None:
         local = request.client is not None and request.client.host in ("127.0.0.1", "::1")
         if local and INTERNAL_TOKEN and secrets.compare_digest(sent.encode(), INTERNAL_TOKEN.encode()):
             return None
@@ -48,7 +45,6 @@ def server_check(request: Request) -> tuple[int, str] | None:
 
 
 def require_server(request: Request) -> str:
-    """Dependency for the /admin routes (second check after the middleware in main.py)."""
     verdict = server_check(request)
     if verdict is not None:
         raise HTTPException(*verdict)
@@ -64,15 +60,14 @@ def membership(group_id: int, user: User, db: Session) -> Member:
     return m
 
 
-def require_owner(group_id: int, user: User, db: Session) -> Member:
+def require_admin(group_id: int, user: User, db: Session) -> Member:
     m = membership(group_id, user, db)
-    if m.member_role != "owner":
-        raise HTTPException(403, "Group owner only")
+    if m.member_role != "admin":
+        raise HTTPException(403, "Group admin only")
     return m
 
 
 def hub_only(request: Request, x_internal_token: str | None = Header(default=None)) -> str:
-    """Routes that only the socket hub calls: the service token from .env, sent from 127.0.0.1."""
     if x_internal_token is None:
         raise HTTPException(401, "Service token missing")
     local = request.client is not None and request.client.host in ("127.0.0.1", "::1")

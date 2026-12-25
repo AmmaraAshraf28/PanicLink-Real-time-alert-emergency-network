@@ -1,17 +1,23 @@
-"""bcrypt passwords, JWT tokens, Fernet encryption and the LOCAL/REMOTE rule."""
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
 from cryptography.fernet import Fernet
 
-from .config import FERNET_KEY, JWT_MINUTES, JWT_SECRET, SERVER_IP
+from .config import COOKIE_SECURE, FERNET_KEY, JWT_MINUTES, JWT_SECRET, PROXY_IP, SERVER_IP
 
 fernet = Fernet(FERNET_KEY.encode())
 
 
-def classify(client_ip: str) -> str:
-    return "LOCAL" if client_ip in ("127.0.0.1", "::1", SERVER_IP) else "REMOTE"
+def client_ip(request) -> str:
+    sender = request.client.host
+    if PROXY_IP and sender == PROXY_IP:
+        return request.headers.get("x-real-ip") or sender
+    return sender
+
+
+def classify(ip: str) -> str:
+    return "LOCAL" if ip in ("127.0.0.1", "::1", SERVER_IP) else "REMOTE"
 
 
 def hash_password(password: str) -> str:
@@ -21,23 +27,33 @@ def hash_password(password: str) -> str:
 def check_password(password: str, hashed: str) -> bool:
     try:
         return bcrypt.checkpw(password.encode(), hashed.encode())
-    except ValueError:                       # e.g. more than 72 bytes: treat as a wrong password, not a 500
+    except ValueError:
         return False
 
 
-USER_ROLE = "user"   # every person's account role; the "admin" role belongs to the server alone (deps.server_check)
+USER_ROLE = "user"
 
 
 def make_token(user_id: int) -> str:
-    # only the user id, the role and the times: a JWT is SIGNED, not encrypted, so anyone can read it
     now = datetime.now(timezone.utc)
     payload = {"sub": str(user_id), "role": USER_ROLE, "iat": now,
                "exp": now + timedelta(minutes=JWT_MINUTES)}
     return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
 
 
+def set_login_cookie(response, user_id: int):
+    response.set_cookie("token", make_token(user_id), httponly=True,
+                        secure=COOKIE_SECURE, samesite="strict", max_age=JWT_MINUTES * 60)
+
+
+def renew_login(request, response):
+    claims = read_token(request.cookies["token"])
+    if claims["exp"] - datetime.now(timezone.utc).timestamp() < JWT_MINUTES * 30:
+        set_login_cookie(response, int(claims["sub"]))
+
+
 def read_token(token: str) -> dict:
-    return jwt.decode(token, JWT_SECRET, algorithms=["HS256"])   # checks signature AND expiry
+    return jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
 
 
 def encrypt(text: str) -> str:

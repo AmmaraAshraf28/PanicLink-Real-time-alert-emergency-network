@@ -1,4 +1,3 @@
-"""Routes only the socket hub may call: the service token from .env, sent from 127.0.0.1."""
 import hashlib
 from datetime import datetime, timezone
 
@@ -33,7 +32,7 @@ def internal_pending(user_id: int, db: Session = Depends(get_db)):
     out = []
     for a in rows:
         line = build_alert_line(a, db)
-        if a.status == "resolved":                             # already handled while this member was offline
+        if a.status == "resolved":
             resolver = db.get(User, a.resolved_by)
             line += f"\nRESOLVED|{a.id}|{clean(resolver.name) if resolver else 'someone'}"
         out.append({"id": a.id, "line": line})

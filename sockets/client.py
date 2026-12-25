@@ -1,4 +1,12 @@
-"""PanicLink socket client. Three modes:
+import http.cookiejar
+import json
+import os
+import socket
+import sys
+import urllib.error
+import urllib.request
+
+USAGE = """PanicLink socket client. Three modes:
 
   Test mode (the four socket tests):
       python client.py <server-ip> [message]
@@ -11,13 +19,6 @@
       python client.py <server-ip> --sos <email> <password> <group_id> [location note ...] [--gps <lat> <lon>]
       e.g.  python client.py 192.168.1.5 --sos sara@mail.com Pass12345 1 Gulberg near the market
 """
-import http.cookiejar
-import json
-import os
-import socket
-import sys
-import urllib.error
-import urllib.request
 
 PORT = int(os.getenv("HUB_PORT", "9000"))
 
@@ -35,7 +36,6 @@ def test_mode(ip, message):
 
 
 class Api:
-    """A tiny HTTP client for the backend that keeps the login cookie, like a browser would."""
 
     def __init__(self, ip):
         self.base = f"http://{ip}:8000/api/v1"
@@ -57,15 +57,22 @@ class Api:
         return code == 200
 
 
+def is_gps(text):
+    try:
+        lat, lon = text.split(",")
+        return -90 <= float(lat) <= 90 and -180 <= float(lon) <= 180
+    except ValueError:
+        return False
+
+
 def show(line):
     parts = line.split("|")
-    if parts[0] == "ALERT" and len(parts) >= 4:
-        sender, where, at = parts[1], parts[2], parts[3]
-        extra = f" (alert #{parts[4]}, group {parts[5]})" if len(parts) >= 6 else ""
-        print(f"\n*** ALERT: {sender} needs help, {where}, {at}{extra}")
-        gps = where.split(" @ ")[-1]
-        if "," in gps:
-            print(f"    map: https://www.google.com/maps?q={gps}")
+    if parts[0] == "ALERT" and len(parts) >= 6:
+        alert_id, sender, group, where, at = parts[1:6]
+        note = f", {parts[6]}" if len(parts) > 6 else ""
+        print(f"\n*** ALERT: {sender} needs help, {where}{note}, {at} (alert #{alert_id}, group {group})")
+        if is_gps(where):
+            print(f"    map: https://www.google.com/maps?q={where}")
     elif parts[0] == "LOCATION" and len(parts) == 4:
         print(f">>> alert #{parts[1]} moved to {parts[2]} at {parts[3]}  map: https://www.google.com/maps?q={parts[2]}")
     elif parts[0] == "RESOLVED" and len(parts) >= 2:
@@ -76,7 +83,7 @@ def show(line):
 
 
 def guardian_mode(ip, args):
-    if len(args) >= 2:                                   # email + password: get a hub token from the API
+    if len(args) >= 2:
         api = Api(ip)
         if not api.login(args[0], args[1]):
             return
@@ -126,14 +133,17 @@ def sos_mode(ip, args):
 
 
 if __name__ == "__main__":
-    argv = sys.argv
+    sys.stdout.reconfigure(errors="replace")
+    argv = sys.argv[:]
+    if len(argv) > 3 and argv[2] in ("guardian", "sos"):
+        argv[2] = "--" + argv[2]
     if len(argv) < 2:
-        print(__doc__)
+        print(USAGE)
     elif len(argv) >= 4 and argv[2] == "--guardian":
         guardian_mode(argv[1], argv[3:])
     elif len(argv) >= 6 and argv[2] == "--sos":
         sos_mode(argv[1], argv[3:])
     elif len(argv) >= 3 and argv[2].startswith("--"):
-        print(__doc__)
+        print(USAGE)
     else:
         test_mode(argv[1], argv[2] if len(argv) > 2 else "hello")
