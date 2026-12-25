@@ -1,0 +1,7 @@
+network:
+  version: 2
+  ethernets:
+    LAB_CARD:
+      dhcp4: false
+      addresses:
+        - WEB_IP/24

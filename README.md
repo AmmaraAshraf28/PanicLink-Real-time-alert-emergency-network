@@ -1,8 +1,12 @@
-# PanicLink — Phase 1 (Backend, Database & Sockets)
+# PanicLink: Phase 1 and Phase 2
 
 PanicLink lets a person press **SOS** and alert every member of their group at once, with their location.
 Phase 1 is the "engine room": a FastAPI backend, a PostgreSQL 16 database and a Python socket hub.
-There is no website yet; you test with `curl` and the `/docs` page.
+Phase 2 adds the Vue website (`frontend/`) and runs everything on two VMs (`deploy/`).
+
+- **PHASE2_GUIDE.md**: how the website works, how to run it on your laptop, how to set up VM1 and VM2.
+- **PHASE2_EVIDENCE.md**: every screenshot and command the Phase 2 brief asks for, test results, and the five questions.
+- This file and EVIDENCE_GUIDE.md cover Phase 1.
 
 ```
 Partner's laptop ──(Wi-Fi)──►  Your laptop
@@ -19,15 +23,19 @@ Partner's laptop ──(Wi-Fi)──►  Your laptop
 | `sockets/client.py` | Test mode (4 tests), `--guardian <email> <password>` (or `<token>`: stay connected, print alerts), `--sos ...` (press SOS from the terminal). |
 | `backend/app/config.py` | Reads all secrets and settings from `.env`. |
 | `backend/app/database.py` | Connects to PostgreSQL with SQLAlchemy (3-second timeout so `/health` can say false fast). |
-| `backend/app/models.py` | The 5 tables of the project document (users, groups with `owner_id`, members with `owner`/`guardian`, alerts, tokens) + `alert_recipients` (who still has to receive an alert). |
+| `backend/app/models.py` | The 5 tables of the project document (users, groups with `created_by`, members with `admin`/`member`, alerts, tokens) + `alert_recipients` (who still has to receive an alert). |
 | `backend/app/schemas.py` | The one JSON response shape + Pydantic input checks (email, password length, empty message, latitude −90..90, …). |
 | `backend/app/security.py` | bcrypt, JWT (HS256, 20 min), Fernet encrypt/decrypt, LOCAL/REMOTE rule. |
-| `backend/app/deps.py` | Gatekeepers: logged in? (401) group member / owner? (403) the server, the only admin? the hub? (service token from 127.0.0.1). |
+| `backend/app/deps.py` | Gatekeepers: logged in? (401) group member / group admin? (403) the server, the only admin? the hub? (service token from 127.0.0.1). |
 | `backend/app/hub_client.py` | Backend → hub: "push this line to these user ids" and "who is online?". |
 | `backend/app/main.py` | Creates the app and the tables, the **server-admin middleware** for `/admin`, the 400/401/403/404/500 handlers and the 12-hour expiry thread. |
 | `backend/app/routes/*.py` | `system` (health, whoami), `auth`, `groups`, `alerts` (SOS), `internal` (hub only), `admin` (the server only). |
-| `backend/reset_db.py` | Drops every table and creates them again, empty. Needed once when the table columns change. |
-| `tests/smoke_test.py` | 131 automatic checks of every feature, one by one and together. Run it after setup. |
+| `backend/app/upgrade.py` | Creates missing tables and changes Phase 1 tables to the new layout. |
+| `backend/make_tables.py` | Runs `upgrade.py`. The VM2 service runs it before the backend starts. |
+| `backend/reset_db.py` | Drops every table and creates them again, empty. Only for starting again from zero. |
+| `tests/smoke_test.py` | 151 automatic checks of every feature, one by one and together. Run it after setup. |
+| `tests/database_test.py` | Checks that a Phase 1 database is upgraded and that alerts expire after 12 hours. Uses its own schema, so your data is not touched. |
+| `tests/web_test.py` | Checks the website address: Nginx or Vite, login, form, records. |
 | `tests/socket_tests.py` | Runs the four LOCAL/REMOTE socket tests on one laptop (test 4 simulated) on port 9100. |
 | `tests/decode_jwt.py` | Prints a JWT's header and claims (evidence that signed ≠ encrypted). |
 | `requests/*.json` | Request bodies for `curl -d @requests/file.json` (avoids quote problems on Windows). |
@@ -84,8 +92,8 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"                    
 Put the DB password into `DATABASE_URL`, and your LAN IP (`ip addr` / `ipconfig`) into `SERVER_IP`.
 **Do not change `FERNET_KEY` later** — data encrypted with the old key can no longer be read.
 
-**Updating from an older version of this code?** The table columns changed (group `owner_id`,
-member roles `owner`/`guardian`). PostgreSQL keeps the old tables, so reset them once (this deletes the test data):
+**Updating from Phase 1?** Nothing to do. The backend changes the old tables the first time it starts and keeps the data.
+To start again with an empty database (this deletes everything):
 ```bash
 cd backend && python reset_db.py --yes && cd ..
 ```
@@ -100,7 +108,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 python sockets/server.py            # 0.0.0.0 ; use  python sockets/server.py 127.0.0.1  for tests 1 & 2
 
 # Terminal 3 — self-checks (inside the venv)
-python tests/smoke_test.py          # expect: 131 of 131 checks passed
+python tests/smoke_test.py          # expect: 151 of 151 checks passed
 python tests/socket_tests.py        # expect: 4 of 4 socket checks passed
 ```
 Open <http://127.0.0.1:8000/docs> to try every route by clicking.
@@ -121,10 +129,11 @@ Ubuntu with UFW: `sudo ufw allow 8000/tcp && sudo ufw allow 9000/tcp`. Campus Wi
 | PUT | `/auth/password` | logged in |
 | POST | `/auth/socket-token` (token for `AUTH <token>` on the hub, 24 h) | logged in |
 | POST / GET | `/groups` (create, list mine) | logged in |
-| PATCH | `/groups/{id}` (rename) | group owner |
+| PATCH | `/groups/{id}` (rename) | group admin |
 | GET | `/groups/{id}/members` (with `online` true/false from the hub) | group member |
-| POST | `/groups/{id}/members` (add by email, joins as guardian) | group owner |
-| DELETE | `/groups/{id}/members/{user_id}` | group owner, or yourself (leave) |
+| POST | `/groups/{id}/members` (add by email, joins as member) | group admin |
+| PATCH | `/groups/{id}/members/{user_id}/role` (promote or demote) | group admin |
+| DELETE | `/groups/{id}/members/{user_id}` | group admin, or yourself (leave) |
 | GET | `/users/{user_id}/groups` (shared groups, 403 if none) | logged in |
 | POST | `/sos` (only `group_id` is required; note and GPS optional) | group member |
 | GET | `/alerts` (my groups, location decrypted), `/alerts/pending` (missed ones) | logged in |
@@ -137,12 +146,13 @@ Ubuntu with UFW: `sudo ufw allow 8000/tcp && sudo ufw allow 9000/tcp`. Campus Wi
 
 **Roles.** There is **no human admin**. Every account that registers is a `user`.
 The **server itself is the global admin**: it runs everything automatically (builds the recipient list of each alert,
-pushes alerts to online members, holds them for offline members, expires alerts after 12 hours, passes ownership on when
-an owner leaves). The `/admin` routes accept only the server's service token (`INTERNAL_TOKEN` from `.env`) in the
+pushes alerts to online members, holds them for offline members, expires alerts after 12 hours, promotes a member when
+the last admin leaves). The `/admin` routes accept only the server's service token (`INTERNAL_TOKEN` from `.env`) in the
 `X-Internal-Token` header, sent from 127.0.0.1: logged out gets 401, any logged-in person gets 403, and the token sent
 from another PC gets 403. So nobody can log in and read every group's alerts.
-Inside a group the creator is the `owner` (the group admin: adds, removes and renames) and everyone else is a
-`guardian` (a group member). If the owner leaves, the longest-standing guardian becomes the owner.
+Inside a group the creator is the first `admin`. An admin adds, removes and renames, and can promote any `member` to admin
+or demote an admin. A group always keeps at least one admin: demoting the last one gives 400, and if the last admin leaves,
+the longest-standing member is promoted.
 
 **Calling an admin route as the server** (on the server laptop, `<INTERNAL_TOKEN>` from your `.env`):
 ```bash
@@ -154,9 +164,8 @@ Every reply has the same shape: `{"success": true|false, "data": ..., "error": n
 Evidence commands, the socket test table and the five answers are in **EVIDENCE_GUIDE.md**.
 
 ## 5. Notes to remember for Phase 2 and 3
-- **Nginx in Phase 2:** behind Nginx every request reaches the backend from 127.0.0.1. The service token still protects
-  `/internal` and `/admin`, but also block both in Nginx (`location /api/v1/internal { deny all; }`, the same for
-  `/api/v1/admin`) so they stay unreachable from outside.
+- **Nginx in Phase 2:** behind Nginx every request reaches the backend from VM1's address, never from 127.0.0.1. So
+  `/internal` and `/admin` answer 403 through the website even with the right service token.
 - **Logout** deletes the cookie. A JWT copied before logout stays valid until it expires (max 20 min). That is how
   stateless JWTs work and is within the brief (15–30 min expiry).
 - **HTTPS in Phase 3:** set `COOKIE_SECURE=true` in `.env`, nothing else changes.
